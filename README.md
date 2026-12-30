@@ -38,6 +38,14 @@ Set-Location 3d-bin-packing-simulator
 
 첫 실행에는 예제가 들어 있습니다. 입력한 박스와 짐 목록은 다음 실행 때 복원됩니다.
 
+### 등록한 물건 재사용
+
+1. **담길 짐 → 물건 목록**에서 물건 이름과 치수를 입력하고 **물건 등록**을 누릅니다.
+2. 목록에서 물건을 선택합니다. 여러 물건을 선택하면 각각에 같은 추가 수량이 적용됩니다.
+3. **추가 수량**을 입력하고 **선택한 물건을 짐에 추가**를 누릅니다. 담길 짐에 이미 이름과 치수가 같은 행이 있으면 개수를 합칩니다.
+
+물건 목록은 별도로 저장됩니다. 목록에서 물건을 수정하거나 삭제해도 이미 담길 짐에 추가한 행은 바뀌지 않습니다. 일회성 짐은 **담길 짐 → + 추가**로 직접 입력할 수 있습니다.
+
 ## 배치 기준
 
 1. 담은 짐의 개수가 많은 배치를 우선합니다.
@@ -56,3 +64,4 @@ Set-Location 3d-bin-packing-simulator
 | [`src/Packer.cs`](src/Packer.cs) | 박스 배치 탐색과 최적성 검사 |
 | [`src/PackingViewport.cs`](src/PackingViewport.cs) | 3D 표시와 카메라 조작 |
 | [`src/MainWindow.cs`](src/MainWindow.cs) | 입력 및 결과 화면 |
+| [`src/CatalogWindow.cs`](src/CatalogWindow.cs) | 물건 목록 관리와 담길 짐에 추가 |

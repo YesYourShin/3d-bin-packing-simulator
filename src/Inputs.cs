@@ -11,13 +11,23 @@ namespace BinPacking
     [DataContract]
     internal sealed class InputRow : INotifyPropertyChanged
     {
-        private string x, y, z, wall;
+        private string x, y, z, wall, quantity;
         [DataMember] public string Name { get; set; }
         [DataMember] public string X { get => x; set { x = value; NotifyInner(); } }
         [DataMember] public string Y { get => y; set { y = value; NotifyInner(); } }
         [DataMember] public string Z { get => z; set { z = value; NotifyInner(); } }
         [DataMember] public string Wall { get => wall; set { wall = value; NotifyInner(); } }
-        [DataMember] public string Quantity { get; set; }
+        [DataMember]
+        public string Quantity
+        {
+            get => quantity;
+            set
+            {
+                if (quantity == value) return;
+                quantity = value;
+                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Quantity)));
+            }
+        }
 
         public string Inner
         {
@@ -43,8 +53,8 @@ namespace BinPacking
             Name = name; X = x; Y = y; Z = z; Quantity = quantity; Wall = wall;
         }
 
-        public ContainerType AsContainer() => new ContainerType(ReadName(), ReadSize(), Dimension(Wall, true), ReadQuantity());
-        public ItemType AsItem(int index) => new ItemType(ReadName(), ReadSize(), ReadQuantity(), index);
+        public ContainerType AsContainer() => new ContainerType(ReadName(), ReadSize(), Dimension(Wall, true), ParseQuantity(Quantity));
+        public ItemType AsItem(int index) => new ItemType(ReadName(), ReadSize(), ParseQuantity(Quantity), index);
 
         private string ReadName()
         {
@@ -52,11 +62,25 @@ namespace BinPacking
             return Name.Trim();
         }
 
-        private int ReadQuantity()
+        public static int ParseQuantity(string text)
         {
-            if (!int.TryParse(Quantity, out var count) || count < 1)
+            if (!int.TryParse(text, out var count) || count < 1)
                 throw new ArgumentException("수량은 1 이상의 정수로 입력하세요.");
             return count;
+        }
+
+        public bool TryGetMatchingQuantity(string name, Size3 size, out int count)
+        {
+            count = 0;
+            if (!string.Equals(Name?.Trim(), name, StringComparison.Ordinal)) return false;
+            if (!int.TryParse(Quantity, out var quantity) || quantity < 1) return false;
+            try
+            {
+                if (!ReadSize().Equals(size)) return false;
+                count = quantity;
+                return true;
+            }
+            catch (ArgumentException) { return false; }
         }
 
         private Size3 ReadSize() => new Size3(Dimension(X), Dimension(Y), Dimension(Z));
@@ -79,7 +103,7 @@ namespace BinPacking
         [DataMember] public List<InputRow> Containers { get; set; } = new List<InputRow>();
         [DataMember] public List<InputRow> Items { get; set; } = new List<InputRow>();
 
-        private static string FilePath
+        internal static string FilePath
         {
             get
             {
@@ -106,15 +130,17 @@ namespace BinPacking
             catch (SerializationException) { return Example(); }
         }
 
-        public void Save()
+        public void Save() => WriteJson(FilePath, this);
+
+        internal static void WriteJson<T>(string path, T data)
         {
-            var path = FilePath;
+            path = Path.GetFullPath(path);
             Directory.CreateDirectory(Path.GetDirectoryName(path));
             var temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
             try
             {
                 using (var stream = File.Create(temporary))
-                    new DataContractJsonSerializer(typeof(InputData)).WriteObject(stream, this);
+                    new DataContractJsonSerializer(typeof(T)).WriteObject(stream, data);
                 if (File.Exists(path)) File.Replace(temporary, path, null);
                 else File.Move(temporary, path);
             }

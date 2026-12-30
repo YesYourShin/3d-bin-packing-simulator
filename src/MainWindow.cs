@@ -27,11 +27,11 @@ namespace BinPacking
     internal sealed class MainWindow : Window
     {
         internal const int PreviewPageSize = 4000;
-        private static readonly Brush Surface = Paint("#FFFFFF");
-        private static readonly Brush BackgroundColor = Paint("#F0F3F6");
-        private static readonly Brush Ink = Paint("#172839");
-        private static readonly Brush Muted = Paint("#4E6277");
-        private static readonly Brush Rule = Paint("#D7E0E8");
+        internal static readonly Brush Surface = Paint("#FFFFFF");
+        internal static readonly Brush BackgroundColor = Paint("#F0F3F6");
+        internal static readonly Brush Ink = Paint("#172839");
+        internal static readonly Brush Muted = Paint("#4E6277");
+        internal static readonly Brush Rule = Paint("#D7E0E8");
         private static readonly Brush Accent = Paint("#08675B");
         private static readonly Brush AccentTint = Paint("#E4F3EF");
         private static readonly Brush ViewInk = Paint("#D7E7F7");
@@ -161,6 +161,13 @@ namespace BinPacking
             DockPanel.SetDock(actions, Dock.Right);
             var add = ButtonFor("+ 추가");
             var remove = ButtonFor("선택 삭제");
+            if (!isContainer)
+            {
+                var catalog = ButtonFor("물건 목록");
+                catalog.Margin = new Thickness(0, 0, 6, 0);
+                catalog.Click += (sender, args) => OpenCatalog();
+                actions.Children.Add(catalog);
+            }
             remove.Margin = new Thickness(6, 0, 0, 0);
             actions.Children.Add(add);
             actions.Children.Add(remove);
@@ -469,6 +476,44 @@ namespace BinPacking
             inspected.Text = $"{placement.Item.Name}   ·   배치 치수 {bounds.Size} mm   ·   내부 기준 위치 ({Size3.Mm(bounds.X)}, {Size3.Mm(bounds.Y)}, {Size3.Mm(bounds.Z)}) mm";
         }
 
+        private void OpenCatalog()
+        {
+            CommitEdits();
+            try
+            {
+                new CatalogWindow(this, CatalogStore.Load(), AddFromCatalog).ShowDialog();
+            }
+            catch (IOException) { status.Text = "저장된 물건 목록을 열 수 없습니다."; }
+            catch (UnauthorizedAccessException) { status.Text = "저장된 물건 목록을 읽을 권한이 없습니다."; }
+            catch (SerializationException) { status.Text = "저장된 물건 목록의 형식을 읽을 수 없습니다."; }
+        }
+
+        private void AddFromCatalog(CatalogItem[] selected, int quantity)
+        {
+            var newRows = new List<InputRow>();
+            var updatedCounts = new Dictionary<InputRow, int>();
+            foreach (var item in selected)
+            {
+                var existing = itemRows.FirstOrDefault(row => row.TryGetMatchingQuantity(item.Name, item.Size, out _));
+                if (existing == null)
+                {
+                    newRows.Add(item.ToInputRow(quantity));
+                    continue;
+                }
+                var current = updatedCounts.TryGetValue(existing, out var updated)
+                    ? updated : InputRow.ParseQuantity(existing.Quantity);
+                if (current > int.MaxValue - quantity)
+                    throw new ArgumentException($"{item.Name}의 합계 수량이 입력 범위를 넘습니다.");
+                updatedCounts[existing] = current + quantity;
+            }
+
+            foreach (var entry in updatedCounts) entry.Key.Quantity = entry.Value.ToString();
+            foreach (var row in newRows) itemRows.Add(row);
+            MarkChanged();
+            var saveIssue = SaveInputs();
+            if (saveIssue != null) status.Text += "  " + saveIssue;
+        }
+
         private void ReplaceWithExample()
         {
             if (containerRows.Count + itemRows.Count > 0 && MessageBox.Show(this,
@@ -520,7 +565,7 @@ namespace BinPacking
             }
         }
 
-        private static DataGridTextColumn Column(string title, string property, DataGridLength width, double minWidth = 35, bool readOnly = false) =>
+        internal static DataGridTextColumn Column(string title, string property, DataGridLength width, double minWidth = 35, bool readOnly = false) =>
             new DataGridTextColumn
             {
                 Header = title, Width = width, MinWidth = minWidth, IsReadOnly = readOnly,
@@ -539,13 +584,13 @@ namespace BinPacking
             grid.Children.Add(card);
         }
 
-        private static Border Card(UIElement child) => new Border
+        internal static Border Card(UIElement child) => new Border
         {
             Background = Surface, BorderThickness = new Thickness(1), BorderBrush = Rule,
             Padding = new Thickness(12, 10, 12, 10), CornerRadius = new CornerRadius(7), Child = child
         };
 
-        private static Button ButtonFor(string title, bool primary = false) => new Button
+        internal static Button ButtonFor(string title, bool primary = false) => new Button
         {
             Content = title, Padding = new Thickness(primary ? 17 : 9, 3, primary ? 17 : 9, 3),
             MinHeight = primary ? 38 : 28, FontSize = primary ? 14 : 12, Foreground = primary ? Surface : Ink,
@@ -554,8 +599,8 @@ namespace BinPacking
             BorderThickness = new Thickness(1), Cursor = System.Windows.Input.Cursors.Hand
         };
 
-        private static StackPanel Horizontal() => new StackPanel { Orientation = Orientation.Horizontal };
-        private static TextBlock Text(string value, double size, Brush color, bool bold = false, bool wrap = false) =>
+        internal static StackPanel Horizontal() => new StackPanel { Orientation = Orientation.Horizontal };
+        internal static TextBlock Text(string value, double size, Brush color, bool bold = false, bool wrap = false) =>
             new TextBlock { Text = value, FontSize = size, Foreground = color,
                 FontWeight = bold ? FontWeights.SemiBold : FontWeights.Normal,
                 TextWrapping = wrap ? TextWrapping.Wrap : TextWrapping.NoWrap, TextTrimming = TextTrimming.CharacterEllipsis };
