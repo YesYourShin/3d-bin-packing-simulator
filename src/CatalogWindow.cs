@@ -83,18 +83,19 @@ namespace BinPacking
             var footer = new StackPanel();
             DockPanel.SetDock(footer, Dock.Bottom);
             root.Children.Add(footer);
-            var editor = new DockPanel { LastChildFill = true };
+            var editor = new StackPanel();
             var editorActions = Horizontal();
-            editorActions.VerticalAlignment = VerticalAlignment.Bottom;
+            editorActions.HorizontalAlignment = HorizontalAlignment.Right;
+            editorActions.Margin = new Thickness(0, 7, 0, 0);
             editorActions.Children.Add(save);
             stopEditing.Margin = new Thickness(5, 0, 0, 0);
             editorActions.Children.Add(stopEditing);
-            DockPanel.SetDock(editorActions, Dock.Right);
-            editor.Children.Add(editorActions);
             var fields = new Grid();
-            fields.ColumnDefinitions.Add(new ColumnDefinition());
+            fields.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            fields.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            fields.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(2, GridUnitType.Star) });
             for (var i = 0; i < (isContainer ? 4 : 3); i++)
-                fields.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(isContainer ? 76 : 64) });
+                fields.ColumnDefinitions.Add(new ColumnDefinition());
             var dimensionPrefix = isContainer ? "외부 " : "";
             AddField(fields, name, $"{EntryName} 이름", 0);
             AddField(fields, width, $"{dimensionPrefix}가로 mm", 1);
@@ -102,6 +103,7 @@ namespace BinPacking
             AddField(fields, height, $"{dimensionPrefix}높이 mm", 3);
             if (isContainer) AddField(fields, thickness, "두께 mm", 4);
             editor.Children.Add(fields);
+            editor.Children.Add(editorActions);
             var form = Card(editor);
             form.Margin = new Thickness(0, 9, 0, 9);
             footer.Children.Add(form);
@@ -256,13 +258,19 @@ namespace BinPacking
 
         private static void AddField(Grid fields, TextBox input, string label, int column)
         {
-            var panel = new StackPanel { Margin = new Thickness(0, 0, 6, 0) };
-            panel.Children.Add(Text(label, 12, Muted));
-            input.Margin = new Thickness(0, 3, 0, 0);
+            var gap = column == fields.ColumnDefinitions.Count - 1 ? 0 : 8;
+            var caption = Text(label, 12, Muted, wrap: true);
+            caption.TextTrimming = TextTrimming.None;
+            caption.VerticalAlignment = VerticalAlignment.Bottom;
+            caption.Margin = new Thickness(0, 0, gap, 0);
+            Grid.SetColumn(caption, column);
+            fields.Children.Add(caption);
+
+            input.Margin = new Thickness(0, 3, gap, 0);
             AutomationProperties.SetName(input, label);
-            panel.Children.Add(input);
-            Grid.SetColumn(panel, column);
-            fields.Children.Add(panel);
+            Grid.SetRow(input, 1);
+            Grid.SetColumn(input, column);
+            fields.Children.Add(input);
         }
     }
 }
