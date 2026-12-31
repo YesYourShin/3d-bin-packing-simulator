@@ -44,9 +44,14 @@ namespace BinPacking
             SizeChanged += (sender, args) => MoveCamera();
             MouseLeftButtonDown += (sender, args) =>
             {
+                if (!dragging) Pick(args.GetPosition(viewport));
+                args.Handled = true;
+            };
+            MouseRightButtonDown += (sender, args) =>
+            {
                 mouseDown = previous = args.GetPosition(this);
-                dragging = true;
-                CaptureMouse();
+                dragging = CaptureMouse();
+                if (dragging) Cursor = Cursors.SizeAll;
                 args.Handled = true;
             };
             MouseMove += (sender, args) =>
@@ -60,16 +65,17 @@ namespace BinPacking
                 previous = point;
                 MoveCamera();
             };
-            MouseLeftButtonUp += (sender, args) =>
+            MouseRightButtonUp += (sender, args) =>
             {
                 if (!dragging) return;
-                dragging = false;
                 ReleaseMouseCapture();
-                if ((args.GetPosition(this) - mouseDown).Length < 3 && previous == mouseDown)
-                    Pick(args.GetPosition(viewport));
                 args.Handled = true;
             };
-            LostMouseCapture += (sender, args) => dragging = false;
+            LostMouseCapture += (sender, args) =>
+            {
+                dragging = false;
+                Cursor = Cursors.Hand;
+            };
             MouseWheel += (sender, args) =>
             {
                 zoom = Math.Max(0.28, Math.Min(2.4, zoom * Math.Pow(0.87, args.Delta / 120.0)));

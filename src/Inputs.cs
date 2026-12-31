@@ -12,6 +12,7 @@ namespace BinPacking
     internal sealed class InputRow : INotifyPropertyChanged
     {
         private string x, y, z, wall, quantity;
+        private bool isPreviewHighlighted;
         [DataMember] public string Name { get; set; }
         [DataMember] public string X { get => x; set { x = value; NotifyInner(); } }
         [DataMember] public string Y { get => y; set { y = value; NotifyInner(); } }
@@ -41,6 +42,17 @@ namespace BinPacking
                     return new Size3(size.X - 2 * thickness, size.Y - 2 * thickness, size.Z - 2 * thickness).ToString();
                 }
                 catch (ArgumentException) { return "—"; }
+            }
+        }
+
+        public bool IsPreviewHighlighted
+        {
+            get => isPreviewHighlighted;
+            set
+            {
+                if (isPreviewHighlighted == value) return;
+                isPreviewHighlighted = value;
+                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IsPreviewHighlighted)));
             }
         }
 

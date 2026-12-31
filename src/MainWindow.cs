@@ -35,6 +35,9 @@ namespace BinPacking
         private static readonly Brush Accent = Paint("#08675B");
         private static readonly Brush AccentTint = Paint("#E4F3EF");
         private static readonly Brush ViewInk = Paint("#D7E7F7");
+        private static readonly Brush BoxHighlight = Paint("#CFE3FC");
+        private static readonly Brush ItemHighlight = Paint("#C7EEE0");
+        private const string InspectHint = "짐을 왼쪽 클릭하면 해당 행, 배치 치수와 위치를 확인할 수 있습니다.";
         private readonly ObservableCollection<InputRow> containerRows;
         private readonly ObservableCollection<InputRow> itemRows;
         private readonly PackingViewport scene = new PackingViewport();
@@ -45,7 +48,7 @@ namespace BinPacking
         private readonly TextBlock boxes = Text("—", 22, Ink, true);
         private readonly TextBlock utilization = Text("—", 22, Ink, true);
         private readonly TextBlock displayRange = Text("—", 12, Muted);
-        private readonly TextBlock inspected = Text("3D에서 짐을 클릭하면 위치와 치수를 볼 수 있습니다.", 12, Muted, false, true);
+        private readonly TextBlock inspected = Text(InspectHint, 12, Muted, false, true);
         private readonly TextBlock leftovers = Text("—", 12, Muted, false, true);
         private readonly WrapPanel legend = new WrapPanel();
         private readonly Slider steps = new Slider { Minimum = 0, Maximum = 1, TickFrequency = 1, IsSnapToTickEnabled = true };
@@ -58,6 +61,9 @@ namespace BinPacking
         private StackPanel editors;
         private CancellationTokenSource running;
         private PackedBox selected;
+        private readonly Dictionary<ContainerType, InputRow> resultBoxRows = new Dictionary<ContainerType, InputRow>();
+        private InputRow[] resultItemRows = Array.Empty<InputRow>();
+        private InputRow highlightedBox, highlightedItem;
         private int pageStart;
         private bool updatingSteps;
         private bool closing;
@@ -189,6 +195,7 @@ namespace BinPacking
                 GridLinesVisibility = DataGridGridLinesVisibility.Horizontal,
                 HorizontalGridLinesBrush = Rule, BorderBrush = Rule, BorderThickness = new Thickness(1),
                 Background = Surface, Foreground = Ink, AlternatingRowBackground = Paint("#F3F7FA"),
+                CellStyle = PreviewCellStyle(isContainer ? BoxHighlight : ItemHighlight),
                 RowHeight = 31, ColumnHeaderHeight = 31, MinHeight = 97,
                 MaxHeight = isContainer ? 228 : 283, EnableRowVirtualization = true
             };
@@ -272,7 +279,7 @@ namespace BinPacking
 
             var caption = new StackPanel { Margin = new Thickness(12, 1, 12, 9) };
             caption.Children.Add(dimensions);
-            var cameraHint = Text("드래그로 회전 · 휠로 확대 · 짐을 클릭해 치수 확인", 11, Paint("#9CB4CA"), false, true);
+            var cameraHint = Text("오른쪽 드래그로 회전 · 휠로 확대 · 왼쪽 클릭으로 짐 선택", 11, Paint("#9CB4CA"), false, true);
             cameraHint.Margin = new Thickness(0, 3, 0, 0);
             caption.Children.Add(cameraHint);
             Grid.SetRow(caption, 2);
@@ -324,14 +331,16 @@ namespace BinPacking
         private async Task RunSimulation()
         {
             CommitEdits();
+            var containerInputs = containerRows.ToArray();
+            var itemInputs = itemRows.ToArray();
             ContainerType[] containers;
             ItemType[] items;
             try
             {
-                if (containerRows.Count == 0) throw new ArgumentException("담을 박스를 한 종류 이상 추가하세요.");
-                if (itemRows.Count == 0) throw new ArgumentException("담길 짐을 한 종류 이상 추가하세요.");
-                containers = containerRows.Select((row, index) => ReadRow(() => row.AsContainer(), "담을 박스", index)).ToArray();
-                items = itemRows.Select((row, index) => ReadRow(() => row.AsItem(index), "담길 짐", index)).ToArray();
+                if (containerInputs.Length == 0) throw new ArgumentException("담을 박스를 한 종류 이상 추가하세요.");
+                if (itemInputs.Length == 0) throw new ArgumentException("담길 짐을 한 종류 이상 추가하세요.");
+                containers = containerInputs.Select((row, index) => ReadRow(() => row.AsContainer(), "담을 박스", index)).ToArray();
+                items = itemInputs.Select((row, index) => ReadRow(() => row.AsItem(index), "담길 짐", index)).ToArray();
             }
             catch (ArgumentException error)
             {
@@ -352,6 +361,10 @@ namespace BinPacking
                     var solution = await Task.Run(() => Packer.Solve(containers, items, useMoreTime, token.Token));
                     if (!closing)
                     {
+                        resultBoxRows.Clear();
+                        for (var i = 0; i < containers.Length; i++)
+                            resultBoxRows.Add(containers[i], containerInputs[i]);
+                        resultItemRows = itemInputs;
                         ShowSolution(solution, items);
                         if (saveIssue != null) status.Text += "  " + saveIssue;
                     }
@@ -407,6 +420,9 @@ namespace BinPacking
         private void SelectBox(PackedBox box)
         {
             selected = box;
+            InputRow input = null;
+            if (box != null) resultBoxRows.TryGetValue(box.Type, out input);
+            HighlightRow(ref highlightedBox, input, containersGrid);
             pageStart = 0;
             boxPicker.IsEnabled = boxPicker.HasItems;
             scene.SetBox(box);
@@ -428,7 +444,6 @@ namespace BinPacking
                 }
             }
 
-            inspected.Text = "3D에서 짐을 클릭하면 위치와 치수를 볼 수 있습니다.";
             ResetPreviewSlider();
         }
 
@@ -458,19 +473,33 @@ namespace BinPacking
             var visible = (int)steps.Value;
             var total = selected?.Items.Count ?? 0;
             scene.SetVisibleRange(pageStart, visible);
+            InspectPlacement(null);
             displayRange.Text = total > PreviewPageSize && visible > 0 ?
                 $"{pageStart + 1:N0}–{pageStart + visible:N0} / {total:N0}" : $"{visible:N0} / {total:N0}";
         }
 
         private void InspectPlacement(Placement placement)
         {
+            var index = placement?.Item.Index ?? -1;
+            var input = index >= 0 && index < resultItemRows.Length ? resultItemRows[index] : null;
+            HighlightRow(ref highlightedItem, input, itemsGrid);
             if (placement == null)
             {
-                inspected.Text = "3D에서 짐을 클릭하면 위치와 치수를 볼 수 있습니다.";
+                inspected.Text = InspectHint;
                 return;
             }
             var bounds = placement.Bounds;
             inspected.Text = $"{placement.Item.Name}   ·   배치 치수 {bounds.Size} mm   ·   내부 기준 위치 ({Size3.Mm(bounds.X)}, {Size3.Mm(bounds.Y)}, {Size3.Mm(bounds.Z)}) mm";
+        }
+
+        private static void HighlightRow(ref InputRow current, InputRow next, DataGrid grid)
+        {
+            if (ReferenceEquals(current, next)) return;
+            if (current != null) current.IsPreviewHighlighted = false;
+            current = next;
+            if (current == null) return;
+            current.IsPreviewHighlighted = true;
+            grid.ScrollIntoView(current);
         }
 
         private void OpenCatalog(bool isContainer)
@@ -531,7 +560,13 @@ namespace BinPacking
         private void MarkChanged()
         {
             if (running == null)
+            {
+                resultBoxRows.Clear();
+                resultItemRows = Array.Empty<InputRow>();
+                HighlightRow(ref highlightedBox, null, containersGrid);
+                InspectPlacement(null);
                 status.Text = "입력이 변경되었습니다. 시뮬레이션을 실행하면 결과가 갱신됩니다.";
+            }
         }
 
         private void CommitEdits()
@@ -572,6 +607,16 @@ namespace BinPacking
                 Header = title, Width = width, MinWidth = minWidth, IsReadOnly = readOnly,
                 Binding = new Binding(property) { Mode = readOnly ? BindingMode.OneWay : BindingMode.TwoWay }
             };
+
+        private static Style PreviewCellStyle(Brush highlight)
+        {
+            var style = new Style(typeof(DataGridCell));
+            var previewed = new DataTrigger { Binding = new Binding(nameof(InputRow.IsPreviewHighlighted)), Value = true };
+            previewed.Setters.Add(new Setter(Control.BackgroundProperty, highlight));
+            previewed.Setters.Add(new Setter(Control.ForegroundProperty, Ink));
+            style.Triggers.Add(previewed);
+            return style;
+        }
 
         private static void AddMetric(Grid grid, int column, string caption, TextBlock metric)
         {
