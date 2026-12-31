@@ -98,6 +98,12 @@ namespace BinPacking
             Items.Add(new Placement(item, bounds));
             Volume += bounds.Size.Volume;
         }
+
+        public void RemoveAt(int index)
+        {
+            Volume -= Items[index].Bounds.Size.Volume;
+            Items.RemoveAt(index);
+        }
     }
 
     internal sealed class Solution

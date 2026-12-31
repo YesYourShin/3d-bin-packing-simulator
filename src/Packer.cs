@@ -29,7 +29,7 @@ namespace BinPacking
             var best = new Solution { Total = total };
             var trials = 0;
 
-            for (var trial = 0; possible.Length != 0 && trial < (thorough ? 48 : 16) && !deadline.Expired; trial++)
+            for (var trial = 0; possible.Length != 0 && trial < (thorough ? 96 : 32) && !deadline.Expired; trial++)
             {
                 var maxBoxes = trial >= 12 && trial % 3 == 0 && best.Count == countUpper &&
                     best.Boxes.Count > 1 ? best.Boxes.Count - 1 : int.MaxValue;
@@ -78,6 +78,7 @@ namespace BinPacking
         {
             var solution = new Solution();
             var open = new List<Bin>();
+            var unplaced = new List<(ItemType Item, int Count)>();
             var stock = containers.Select(type => type.Quantity).ToArray();
 
             foreach (var itemIndex in order)
@@ -93,9 +94,7 @@ namespace BinPacking
                     {
                         if (deadline.Expired) break;
                         var bin = open[firstCandidate];
-                        if (bin.AvailableVolume < item.Size.Volume ||
-                            !bin.TryFind(item, trial, out var position))
-                            continue;
+                        if (!bin.TryFind(item, trial, out var position)) continue;
                         bin.Place(item, position);
                         placed = true;
                         break;
@@ -106,25 +105,140 @@ namespace BinPacking
                         foreach (var index in boxChoices)
                         {
                             if (stock[index] == 0) continue;
-                            var bin = new Bin(containers[index]);
+                            var bin = new Bin(containers[index], deadline);
                             if (!bin.TryFind(item, trial, out var position)) continue;
                             bin.Place(item, position);
                             stock[index]--;
                             open.Add(bin);
-                            solution.Boxes.Add(bin.Box);
-                            solution.Capacity += bin.Box.Type.Inner.Volume;
                             placed = true;
                             break;
                         }
                     }
 
-                    if (!placed) break;
+                    if (!placed)
+                    {
+                        unplaced.Add((item, item.Quantity - unit));
+                        break;
+                    }
                     solution.Count++;
                     solution.Volume += item.Size.Volume;
                 }
                 if (deadline.Expired) break;
             }
+            if (!deadline.Expired)
+            {
+                // Keep the most filled box first when comparing equivalent plans.
+                open.Sort((a, b) => b.Box.Fill.CompareTo(a.Box.Fill));
+                Consolidate(open, unplaced, solution, trial, deadline);
+                if (unplaced.All(entry => entry.Count == 0) &&
+                    TrySmallerBoxes(open, containers, stock, trial, deadline))
+                    Consolidate(open, unplaced, solution, trial, deadline);
+            }
+            foreach (var bin in open)
+            {
+                if (bin.Box.Items.Count == 0) continue;
+                solution.Boxes.Add(bin.Box);
+                solution.Capacity += bin.Box.Type.Inner.Volume;
+            }
             return solution;
+        }
+
+        private static bool TrySmallerBoxes(List<Bin> bins, ContainerType[] containers, int[] stock,
+            int trial, Deadline deadline)
+        {
+            if (containers.Length < 2 || deadline.Expired) return false;
+            var changed = false;
+            var ascending = Enumerable.Range(0, containers.Length).OrderBy(i => containers[i].Inner.Volume).ToArray();
+            for (var i = bins.Count - 1; i >= 0 && !deadline.Expired; i--)
+            {
+                var box = bins[i].Box;
+                if (box.Items.Count == 0) continue;
+                foreach (var index in ascending)
+                {
+                    var capacity = containers[index].Inner.Volume;
+                    if (capacity >= box.Type.Inner.Volume || deadline.Expired) break;
+                    if (stock[index] == 0 || capacity < box.Volume) continue;
+                    var replacement = new Bin(containers[index], deadline);
+                    foreach (var placement in box.Items)
+                    {
+                        if (deadline.Expired || !replacement.TryFind(placement.Item, trial, out var slot)) break;
+                        replacement.Place(placement.Item, slot);
+                    }
+                    if (replacement.Box.Items.Count != box.Items.Count) continue;
+                    stock[index]--;
+                    stock[Array.IndexOf(containers, box.Type)]++;
+                    bins[i] = replacement;
+                    changed = true;
+                    break;
+                }
+            }
+            return changed;
+        }
+
+        private static void Consolidate(List<Bin> bins, List<(ItemType Item, int Count)> unplaced,
+            Solution solution, int trial, Deadline deadline)
+        {
+            // Only lift exposed items. Every move goes to an earlier box, so a
+            // later pass can use newly exposed surfaces without cycling.
+            bool changed;
+            do
+            {
+                changed = false;
+                for (var target = 0; target < bins.Count && !deadline.Expired; target++)
+                {
+                    var destination = bins[target];
+                    if (destination.Box.Items.Count == 0 || destination.AvailableVolume == 0) continue;
+                    var rejected = new HashSet<ItemType>();
+                    bool inserted;
+                    do
+                    {
+                        inserted = false;
+                        for (var i = 0; i < unplaced.Count && !deadline.Expired; i++)
+                        {
+                            var pending = unplaced[i];
+                            if (pending.Count == 0 || !destination.TryFind(pending.Item, trial, out var slot)) continue;
+                            destination.Place(pending.Item, slot);
+                            unplaced[i] = (pending.Item, pending.Count - 1);
+                            solution.Count++;
+                            solution.Volume += pending.Item.Size.Volume;
+                            inserted = true;
+                            break;
+                        }
+                        if (!inserted && !deadline.Expired)
+                            inserted = MoveOne(bins, target, trial, rejected, deadline);
+                        if (inserted)
+                        {
+                            rejected.Clear();
+                            changed = true;
+                        }
+                    } while (inserted && destination.AvailableVolume > 0 && !deadline.Expired);
+                }
+            } while (changed && !deadline.Expired);
+        }
+
+        private static bool MoveOne(List<Bin> bins, int target, int trial, HashSet<ItemType> rejected, Deadline deadline)
+        {
+            var destination = bins[target];
+            for (var source = bins.Count - 1; source > target && !deadline.Expired; source--)
+            {
+                var donor = bins[source];
+                for (var i = donor.Box.Items.Count - 1; i >= 0 && !deadline.Expired; i--)
+                {
+                    var placement = donor.Box.Items[i];
+                    var item = placement.Item;
+                    if (rejected.Contains(item) || item.Size.Volume > destination.AvailableVolume ||
+                        !donor.CanLift(placement)) continue;
+                    if (!destination.TryFind(item, trial, out var slot))
+                    {
+                        rejected.Add(item);
+                        continue;
+                    }
+                    donor.Lift(i);
+                    destination.Place(item, slot);
+                    return true;
+                }
+            }
+            return false;
         }
 
         private static int[] OrderContainers(ContainerType[] containers, int[] indices, ItemType item, int trial)
@@ -150,7 +264,13 @@ namespace BinPacking
             if (candidate.Boxes.Count != best.Boxes.Count) return candidate.Boxes.Count < best.Boxes.Count;
             if (candidate.Capacity == 0 || best.Capacity == 0) return false;
             if (candidate.Fill != best.Fill) return candidate.Fill > best.Fill;
-            return candidate.Capacity < best.Capacity;
+            if (candidate.Capacity != best.Capacity) return candidate.Capacity < best.Capacity;
+            for (var i = 0; i < candidate.Boxes.Count; i++)
+            {
+                var fill = candidate.Boxes[i].Fill.CompareTo(best.Boxes[i].Fill);
+                if (fill != 0) return fill > 0;
+            }
+            return false;
         }
 
         private static long CountUpperBound(ItemType[] items, int[] bySmallest, BigInteger capacity)
@@ -212,131 +332,101 @@ namespace BinPacking
 
         private sealed class Bin
         {
-            private const int FreeSpaceLimit = 72;
-            private readonly List<Cuboid> spaces = new List<Cuboid>();
-            private readonly List<Cuboid> split = new List<Cuboid>();
-            private readonly Dictionary<int, List<Cuboid>> supportByHeight = new Dictionary<int, List<Cuboid>>();
+            private readonly SortedDictionary<int, SupportLayer> layers = new SortedDictionary<int, SupportLayer>();
+            private readonly Func<bool> expired;
             public readonly PackedBox Box;
             public long AvailableVolume => Box.Type.Inner.Volume - Box.Volume;
 
-            public Bin(ContainerType type)
+            public Bin(ContainerType type, Deadline deadline)
             {
                 Box = new PackedBox(type);
-                spaces.Add(new Cuboid(0, 0, 0, type.Inner));
+                expired = () => deadline.Expired;
+                Expose(0, new Cuboid(0, 0, 0, type.Inner));
             }
 
             public bool TryFind(ItemType item, int trial, out Cuboid best)
             {
                 best = default;
-                var score = double.PositiveInfinity;
-                foreach (var space in spaces)
+                if (AvailableVolume < item.Size.Volume) return false;
+                var bestScore = double.PositiveInfinity;
+                var mode = trial % 5;
+                foreach (var layer in layers.Values)
                 {
-                    foreach (var size in item.Rotations)
+                    if (layer.Z >= Box.Type.Inner.Z) break;
+                    if (mode == 0 && !double.IsPositiveInfinity(bestScore)) break;
+                    var spaces = layer.Spaces(expired);
+                    if (expired()) return false;
+                    foreach (var space in spaces)
                     {
-                        if (!space.Fits(size)) continue;
-                        var maxX = space.Right - size.X;
-                        var maxY = space.Back - size.Y;
-                        var xCount = maxX == space.X ? 1 : 2;
-                        var yCount = maxY == space.Y ? 1 : 2;
-                        for (var ix = 0; ix < xCount; ix++)
-                        for (var iy = 0; iy < yCount; iy++)
+                        foreach (var size in item.Rotations)
                         {
-                            var candidate = new Cuboid(ix == 0 ? space.X : maxX, iy == 0 ? space.Y : maxY, space.Z, size);
-                            var rank = Score(candidate, space, trial);
-                            if (rank >= score || !HasSupport(candidate)) continue;
-                            score = rank;
-                            best = candidate;
+                            if (!space.Fits(size)) continue;
+                            var score = Score(space, size, mode);
+                            if (score >= bestScore) continue;
+                            bestScore = score;
+                            var x = (trial & 1) == 0 ? space.X : space.Right - size.X;
+                            var y = (trial & 2) == 0 ? space.Y : space.Back - size.Y;
+                            best = new Cuboid(x, y, space.Z, size);
                         }
                     }
                 }
-                return !double.IsPositiveInfinity(score);
+                return !double.IsPositiveInfinity(bestScore);
             }
 
-            private double Score(Cuboid candidate, Cuboid space, int trial)
+            private double Score(Cuboid space, Size3 size, int mode)
             {
                 var room = Box.Type.Inner;
-                var x = trial % 2 == 0 ? candidate.X : room.X - candidate.Right;
-                var y = trial % 4 < 2 ? candidate.Y : room.Y - candidate.Back;
-                var side = (double)x / room.X * 0.65 + (double)y / room.Y * 0.33;
-                var size = candidate.Size;
-                var nearWall = Math.Min(space.Size.X - size.X, space.Size.Y - size.Y);
-                switch ((trial / 4) % 4)
+                var spareX = space.Size.X - size.X;
+                var spareY = space.Size.Y - size.Y;
+                var floorWaste = (double)(space.Size.Footprint - size.Footprint) / room.Footprint;
+                var edge = (double)Math.Min(spareX, spareY) / room.Longest;
+                // Prefer a repeatable orientation when packing many identical items.
+                var grid = (long)(space.Size.X / size.X) * (space.Size.Y / size.Y) * (space.Size.Z / size.Z);
+                var gridWaste = 1 - (double)grid * size.Volume / space.Size.Volume;
+                switch (mode)
                 {
-                    case 0: return candidate.Z + side - (double)size.Footprint / room.Footprint * 0.12;
-                    case 1: return candidate.Z + side + (double)nearWall / room.Longest * 0.35;
-                    case 2: return candidate.Z + side + (double)size.Z / room.Z * 0.45;
-                    default: return candidate.Top + side + (double)nearWall / room.Longest * 0.25;
+                    case 0: return space.Z + gridWaste * 0.7 + edge * 0.2 + floorWaste * 0.05;
+                    case 1: return space.Z + floorWaste * 0.5 + edge * 0.4;
+                    case 2: return space.Z + size.Z + gridWaste * 0.65 + edge * 0.2;
+                    case 3: return (double)space.Z / room.Z * 0.3 + edge + floorWaste * 0.2;
+                    default: return (double)space.Z / room.Z + gridWaste * 0.4 + edge * 0.3;
                 }
-            }
-
-            private bool HasSupport(Cuboid candidate)
-            {
-                if (candidate.Z == 0) return true;
-                if (!supportByHeight.TryGetValue(candidate.Z, out var supports)) return false;
-                long covered = 0;
-                foreach (var support in supports)
-                {
-                    var x = Math.Min(candidate.Right, support.Right) - Math.Max(candidate.X, support.X);
-                    var y = Math.Min(candidate.Back, support.Back) - Math.Max(candidate.Y, support.Y);
-                    if (x > 0 && y > 0) covered += (long)x * y;
-                    if (covered >= candidate.Size.Footprint) return true;
-                }
-                return false;
             }
 
             public void Place(ItemType item, Cuboid bounds)
             {
+                Cover(bounds.Z, bounds);
+                Expose(bounds.Top, bounds);
                 Box.Add(item, bounds);
-                if (!supportByHeight.TryGetValue(bounds.Top, out var supports))
-                {
-                    supports = new List<Cuboid>();
-                    supportByHeight.Add(bounds.Top, supports);
-                }
-                supports.Add(bounds);
-
-                split.Clear();
-                foreach (var space in spaces)
-                {
-                    if (!space.Intersects(bounds))
-                    {
-                        split.Add(space);
-                        continue;
-                    }
-                    SplitAround(space, bounds);
-                }
-
-                spaces.Clear();
-                foreach (var space in split)
-                {
-                    if (spaces.Any(existing => existing.Contains(space))) continue;
-                    for (var i = spaces.Count - 1; i >= 0; i--)
-                    {
-                        if (space.Contains(spaces[i])) spaces.RemoveAt(i);
-                    }
-                    spaces.Add(space);
-                }
-
-                if (spaces.Count <= FreeSpaceLimit) return;
-                spaces.Sort((a, b) =>
-                {
-                    var comparison = b.Size.Volume.CompareTo(a.Size.Volume);
-                    return comparison != 0 ? comparison : a.Z.CompareTo(b.Z);
-                });
-                spaces.RemoveRange(FreeSpaceLimit, spaces.Count - FreeSpaceLimit);
             }
 
-            private void SplitAround(Cuboid space, Cuboid used)
+            public bool CanLift(Placement item) =>
+                layers.TryGetValue(item.Bounds.Top, out var layer) && layer.Covers(item.Bounds);
+
+            public void Lift(int index)
             {
-                if (used.X > space.X) AddSpace(space.X, space.Y, space.Z, used.X, space.Back, space.Top);
-                if (used.Right < space.Right) AddSpace(used.Right, space.Y, space.Z, space.Right, space.Back, space.Top);
-                if (used.Y > space.Y) AddSpace(space.X, space.Y, space.Z, space.Right, used.Y, space.Top);
-                if (used.Back < space.Back) AddSpace(space.X, used.Back, space.Z, space.Right, space.Back, space.Top);
-                if (used.Z > space.Z) AddSpace(space.X, space.Y, space.Z, space.Right, space.Back, used.Z);
-                if (used.Top < space.Top) AddSpace(space.X, space.Y, used.Top, space.Right, space.Back, space.Top);
+                var bounds = Box.Items[index].Bounds;
+                Cover(bounds.Top, bounds);
+                Expose(bounds.Z, bounds);
+                Box.RemoveAt(index);
             }
 
-            private void AddSpace(int x, int y, int z, int right, int back, int top) =>
-                split.Add(new Cuboid(x, y, z, new Size3(right - x, back - y, top - z)));
+            private void Expose(int z, Cuboid bounds)
+            {
+                if (!layers.TryGetValue(z, out var layer))
+                {
+                    layer = new SupportLayer(z, Box.Type.Inner.Z);
+                    layers.Add(z, layer);
+                }
+                layer.Expose(bounds);
+            }
+
+            private void Cover(int z, Cuboid bounds)
+            {
+                var layer = layers[z];
+                layer.Cover(bounds);
+                if (layer.Empty) layers.Remove(z);
+            }
         }
     }
 }
