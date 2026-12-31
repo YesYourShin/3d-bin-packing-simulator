@@ -122,7 +122,7 @@ namespace BinPacking
             quantity.VerticalAlignment = VerticalAlignment.Center;
             AutomationProperties.SetName(quantity, $"선택한 {EntryName} 각각의 추가 수량");
             picker.Children.Add(quantity);
-            add.ToolTip = $"여러 {EntryName}을 선택하면 각각에 같은 수량이 적용됩니다.";
+            ToolTipService.SetShowOnDisabled(add, true);
             picker.Children.Add(add);
             bottom.Children.Add(picker);
             footer.Children.Add(bottom);
@@ -211,8 +211,21 @@ namespace BinPacking
             try
             {
                 var count = InputRow.ParseQuantity(quantity.Text);
+                var total = (long)selected.Length * count;
+                if (isContainer)
+                {
+                    var amount = selected.Length == 1 ? $"‘{selected[0].Name}’ {count:N0}개를" :
+                        $"박스 {selected.Length:N0}종을 각각 {count:N0}개씩 (총 {total:N0}개)";
+                    if (MessageBox.Show(this, $"{amount} 담을 박스에 추가할까요?",
+                        "박스 추가 확인", MessageBoxButton.YesNo, MessageBoxImage.Question,
+                        MessageBoxResult.No) != MessageBoxResult.Yes)
+                        return;
+                }
+
                 addToPacking(selected, count);
-                status.Text = $"{selected.Length:N0}종, 총 {(long)selected.Length * count:N0}개를 {Destination}에 추가했습니다.";
+                status.Text = $"{selected.Length:N0}종, 총 {total:N0}개를 {Destination}에 추가했습니다.";
+                if (isContainer)
+                    MessageBox.Show(this, status.Text, "박스 추가 완료", MessageBoxButton.OK, MessageBoxImage.Information);
             }
             catch (ArgumentException error) { status.Text = error.Message; }
         }
@@ -236,6 +249,8 @@ namespace BinPacking
             var count = table.SelectedItems.Count;
             edit.IsEnabled = count == 1;
             remove.IsEnabled = add.IsEnabled = count > 0;
+            add.ToolTip = count == 0 ? "목록에서 추가할 항목을 선택하세요." :
+                "여러 항목을 선택하면 각각에 같은 수량이 적용됩니다.";
         }
 
         private void ResetForm()
