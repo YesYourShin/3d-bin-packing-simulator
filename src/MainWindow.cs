@@ -161,13 +161,10 @@ namespace BinPacking
             DockPanel.SetDock(actions, Dock.Right);
             var add = ButtonFor("+ 추가");
             var remove = ButtonFor("선택 삭제");
-            if (!isContainer)
-            {
-                var catalog = ButtonFor("물건 목록");
-                catalog.Margin = new Thickness(0, 0, 6, 0);
-                catalog.Click += (sender, args) => OpenCatalog();
-                actions.Children.Add(catalog);
-            }
+            var catalog = ButtonFor(isContainer ? "박스 목록" : "물건 목록");
+            catalog.Margin = new Thickness(0, 0, 6, 0);
+            catalog.Click += (sender, args) => OpenCatalog(isContainer);
+            actions.Children.Add(catalog);
             remove.Margin = new Thickness(6, 0, 0, 0);
             actions.Children.Add(add);
             actions.Children.Add(remove);
@@ -476,25 +473,29 @@ namespace BinPacking
             inspected.Text = $"{placement.Item.Name}   ·   배치 치수 {bounds.Size} mm   ·   내부 기준 위치 ({Size3.Mm(bounds.X)}, {Size3.Mm(bounds.Y)}, {Size3.Mm(bounds.Z)}) mm";
         }
 
-        private void OpenCatalog()
+        private void OpenCatalog(bool isContainer)
         {
             CommitEdits();
+            var title = isContainer ? "박스 목록" : "물건 목록";
             try
             {
-                new CatalogWindow(this, CatalogStore.Load(), AddFromCatalog).ShowDialog();
+                new CatalogWindow(this, isContainer, CatalogStore.Load(isContainer),
+                    (items, quantity) => AddFromCatalog(isContainer, items, quantity)).ShowDialog();
             }
-            catch (IOException) { status.Text = "저장된 물건 목록을 열 수 없습니다."; }
-            catch (UnauthorizedAccessException) { status.Text = "저장된 물건 목록을 읽을 권한이 없습니다."; }
-            catch (SerializationException) { status.Text = "저장된 물건 목록의 형식을 읽을 수 없습니다."; }
+            catch (IOException) { status.Text = $"저장된 {title}을 열 수 없습니다."; }
+            catch (UnauthorizedAccessException) { status.Text = $"저장된 {title}을 읽을 권한이 없습니다."; }
+            catch (SerializationException) { status.Text = $"저장된 {title}의 형식을 읽을 수 없습니다."; }
         }
 
-        private void AddFromCatalog(CatalogItem[] selected, int quantity)
+        private void AddFromCatalog(bool isContainer, CatalogItem[] selected, int quantity)
         {
+            var rows = isContainer ? containerRows : itemRows;
             var newRows = new List<InputRow>();
             var updatedCounts = new Dictionary<InputRow, int>();
             foreach (var item in selected)
             {
-                var existing = itemRows.FirstOrDefault(row => row.TryGetMatchingQuantity(item.Name, item.Size, out _));
+                int? thickness = isContainer ? item.Wall : (int?)null;
+                var existing = rows.FirstOrDefault(row => row.TryGetMatchingQuantity(item.Name, item.Size, thickness, out _));
                 if (existing == null)
                 {
                     newRows.Add(item.ToInputRow(quantity));
@@ -508,7 +509,7 @@ namespace BinPacking
             }
 
             foreach (var entry in updatedCounts) entry.Key.Quantity = entry.Value.ToString();
-            foreach (var row in newRows) itemRows.Add(row);
+            foreach (var row in newRows) rows.Add(row);
             MarkChanged();
             var saveIssue = SaveInputs();
             if (saveIssue != null) status.Text += "  " + saveIssue;

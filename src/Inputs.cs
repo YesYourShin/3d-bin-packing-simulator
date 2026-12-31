@@ -69,7 +69,7 @@ namespace BinPacking
             return count;
         }
 
-        public bool TryGetMatchingQuantity(string name, Size3 size, out int count)
+        public bool TryGetMatchingQuantity(string name, Size3 size, int? thickness, out int count)
         {
             count = 0;
             if (!string.Equals(Name?.Trim(), name, StringComparison.Ordinal)) return false;
@@ -77,6 +77,7 @@ namespace BinPacking
             try
             {
                 if (!ReadSize().Equals(size)) return false;
+                if (thickness.HasValue && Dimension(Wall, true) != thickness.Value) return false;
                 count = quantity;
                 return true;
             }

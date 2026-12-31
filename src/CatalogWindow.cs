@@ -15,6 +15,9 @@ namespace BinPacking
     {
         private readonly ObservableCollection<CatalogItem> catalog;
         private readonly Action<CatalogItem[], int> addToPacking;
+        private readonly bool isContainer;
+        private string EntryName => isContainer ? "박스" : "물건";
+        private string Destination => isContainer ? "담을 박스" : "담길 짐";
         private readonly DataGrid table = new DataGrid
         {
             AutoGenerateColumns = false, CanUserAddRows = false, CanUserDeleteRows = false,
@@ -27,31 +30,34 @@ namespace BinPacking
         private readonly TextBox width = Field();
         private readonly TextBox depth = Field();
         private readonly TextBox height = Field();
+        private readonly TextBox thickness = Field("5");
         private readonly TextBox quantity = Field("1");
-        private readonly Button save = ButtonFor("물건 등록");
+        private readonly Button save = ButtonFor("");
         private readonly Button edit = ButtonFor("선택 수정");
         private readonly Button remove = ButtonFor("선택 삭제");
         private readonly Button stopEditing = ButtonFor("수정 취소");
-        private readonly Button add = ButtonFor("선택한 물건을 짐에 추가", true);
+        private readonly Button add = ButtonFor("", true);
         private readonly TextBlock status = Text("", 12, Muted, false, true);
         private CatalogItem editing;
 
-        public CatalogWindow(Window owner, List<CatalogItem> items, Action<CatalogItem[], int> addToPacking)
+        public CatalogWindow(Window owner, bool isContainer, List<CatalogItem> items, Action<CatalogItem[], int> addToPacking)
         {
             Owner = owner;
+            this.isContainer = isContainer;
             this.addToPacking = addToPacking;
             catalog = new ObservableCollection<CatalogItem>(items);
-            Title = "물건 목록";
+            Title = $"{EntryName} 목록";
             WindowStartupLocation = WindowStartupLocation.CenterOwner;
             ShowInTaskbar = false;
-            Width = 660;
+            Width = isContainer ? 750 : 660;
             Height = 495;
-            MinWidth = 600;
+            MinWidth = isContainer ? 680 : 600;
             MinHeight = 420;
             Background = BackgroundColor;
             FontFamily = owner.FontFamily;
             FontSize = owner.FontSize;
             UseLayoutRounding = true;
+            add.Content = $"{Destination}에 추가";
             Content = BuildLayout();
 
             table.ItemsSource = catalog;
@@ -63,13 +69,13 @@ namespace BinPacking
             add.Click += (sender, args) => AddSelection();
             UpdateActions();
             ResetForm();
-            status.Text = catalog.Count == 0 ? "아래 입력칸에 이름과 치수를 입력해 첫 물건을 등록하세요." : "";
+            status.Text = catalog.Count == 0 ? $"아래 입력칸에 이름과 치수를 입력해 {EntryName} 목록을 만드세요." : "";
         }
 
         private UIElement BuildLayout()
         {
             var root = new DockPanel { Margin = new Thickness(15), LastChildFill = true };
-            var heading = Text("물건 목록", 21, Ink, true);
+            var heading = Text(Title, 21, Ink, true);
             heading.Margin = new Thickness(0, 0, 0, 9);
             DockPanel.SetDock(heading, Dock.Top);
             root.Children.Add(heading);
@@ -87,12 +93,14 @@ namespace BinPacking
             editor.Children.Add(editorActions);
             var fields = new Grid();
             fields.ColumnDefinitions.Add(new ColumnDefinition());
-            for (var i = 0; i < 3; i++)
-                fields.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(64) });
-            AddField(fields, name, "물건 이름", 0);
-            AddField(fields, width, "가로 mm", 1);
-            AddField(fields, depth, "세로 mm", 2);
-            AddField(fields, height, "높이 mm", 3);
+            for (var i = 0; i < (isContainer ? 4 : 3); i++)
+                fields.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(isContainer ? 76 : 64) });
+            var dimensionPrefix = isContainer ? "외부 " : "";
+            AddField(fields, name, $"{EntryName} 이름", 0);
+            AddField(fields, width, $"{dimensionPrefix}가로 mm", 1);
+            AddField(fields, depth, $"{dimensionPrefix}세로 mm", 2);
+            AddField(fields, height, $"{dimensionPrefix}높이 mm", 3);
+            if (isContainer) AddField(fields, thickness, "두께 mm", 4);
             editor.Children.Add(fields);
             var form = Card(editor);
             form.Margin = new Thickness(0, 9, 0, 9);
@@ -110,9 +118,9 @@ namespace BinPacking
             quantity.Width = 55;
             quantity.Margin = new Thickness(7, 0, 7, 0);
             quantity.VerticalAlignment = VerticalAlignment.Center;
-            AutomationProperties.SetName(quantity, "선택한 물건 각각의 추가 수량");
+            AutomationProperties.SetName(quantity, $"선택한 {EntryName} 각각의 추가 수량");
             picker.Children.Add(quantity);
-            add.ToolTip = "여러 물건을 선택하면 각 물건에 같은 수량이 적용됩니다.";
+            add.ToolTip = $"여러 {EntryName}을 선택하면 각각에 같은 수량이 적용됩니다.";
             picker.Children.Add(add);
             bottom.Children.Add(picker);
             footer.Children.Add(bottom);
@@ -129,11 +137,16 @@ namespace BinPacking
             listActions.Children.Add(remove);
             DockPanel.SetDock(listActions, Dock.Top);
             listing.Children.Add(listActions);
-            AutomationProperties.SetName(table, "등록한 물건");
+            AutomationProperties.SetName(table, $"등록한 {EntryName}");
             table.Columns.Add(Column("이름", nameof(CatalogItem.Name), new DataGridLength(1, DataGridLengthUnitType.Star), readOnly: true));
-            table.Columns.Add(Column("가로 mm", nameof(CatalogItem.X), new DataGridLength(82), readOnly: true));
-            table.Columns.Add(Column("세로 mm", nameof(CatalogItem.Y), new DataGridLength(82), readOnly: true));
-            table.Columns.Add(Column("높이 mm", nameof(CatalogItem.Z), new DataGridLength(82), readOnly: true));
+            table.Columns.Add(Column($"{dimensionPrefix}가로 mm", nameof(CatalogItem.X), new DataGridLength(86), readOnly: true));
+            table.Columns.Add(Column($"{dimensionPrefix}세로 mm", nameof(CatalogItem.Y), new DataGridLength(86), readOnly: true));
+            table.Columns.Add(Column($"{dimensionPrefix}높이 mm", nameof(CatalogItem.Z), new DataGridLength(86), readOnly: true));
+            if (isContainer)
+            {
+                table.Columns.Add(Column("두께 mm", nameof(CatalogItem.Thickness), new DataGridLength(68), readOnly: true));
+                table.Columns.Add(Column("내부 치수 mm", nameof(CatalogItem.Inner), new DataGridLength(140), readOnly: true));
+            }
             listing.Children.Add(table);
             root.Children.Add(Card(listing));
             return root;
@@ -142,11 +155,11 @@ namespace BinPacking
         private void SaveItem()
         {
             CatalogItem item;
-            try { item = CatalogItem.Create(name.Text, width.Text, depth.Text, height.Text); }
+            try { item = CatalogItem.Create(name.Text, width.Text, depth.Text, height.Text, isContainer ? thickness.Text : null); }
             catch (ArgumentException error) { status.Text = error.Message; return; }
             if (catalog.Any(existing => existing != editing && existing.Matches(item)))
             {
-                status.Text = "이름과 치수가 같은 물건이 이미 등록되어 있습니다.";
+                status.Text = $"같은 {EntryName}이 이미 등록되어 있습니다.";
                 return;
             }
 
@@ -172,6 +185,7 @@ namespace BinPacking
             width.Text = editing.X;
             depth.Text = editing.Y;
             height.Text = editing.Z;
+            thickness.Text = editing.Thickness;
             save.Content = "변경 저장";
             stopEditing.Visibility = Visibility.Visible;
             name.Focus();
@@ -185,7 +199,7 @@ namespace BinPacking
             if (!TrySave(updated)) return;
             foreach (var item in selected) catalog.Remove(item);
             if (selected.Contains(editing)) ResetForm();
-            status.Text = $"물건 {selected.Length:N0}종을 목록에서 삭제했습니다.";
+            status.Text = $"{EntryName} {selected.Length:N0}종을 목록에서 삭제했습니다.";
         }
 
         private void AddSelection()
@@ -196,7 +210,7 @@ namespace BinPacking
             {
                 var count = InputRow.ParseQuantity(quantity.Text);
                 addToPacking(selected, count);
-                status.Text = $"{selected.Length:N0}종, 총 {(long)selected.Length * count:N0}개를 담길 짐에 추가했습니다.";
+                status.Text = $"{selected.Length:N0}종, 총 {(long)selected.Length * count:N0}개를 {Destination}에 추가했습니다.";
             }
             catch (ArgumentException error) { status.Text = error.Message; }
         }
@@ -205,13 +219,13 @@ namespace BinPacking
         {
             try
             {
-                CatalogStore.Save(items);
+                CatalogStore.Save(isContainer, items);
                 return true;
             }
             catch (IOException) { }
             catch (UnauthorizedAccessException) { }
             catch (SerializationException) { }
-            status.Text = "물건 목록을 저장하지 못했습니다.";
+            status.Text = $"{EntryName} 목록을 저장하지 못했습니다.";
             return false;
         }
 
@@ -229,7 +243,8 @@ namespace BinPacking
             width.Clear();
             depth.Clear();
             height.Clear();
-            save.Content = "물건 등록";
+            thickness.Text = "5";
+            save.Content = $"{EntryName} 등록";
             stopEditing.Visibility = Visibility.Collapsed;
         }
 
